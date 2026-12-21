@@ -272,6 +272,47 @@ def one_line(text, limit=300):
     return s if len(s) <= limit else s[:limit].rstrip() + " ...(cut)"
 
 
+# ----------------------------------------------------- GitHub annotations
+# WHY A LINE AND NOT ONLY A SUMMARY. The report above is a build log, which is
+# read when somebody already suspects something; an annotation is drawn on the
+# changed line in the pull request's own diff and in the file view, which is
+# where a maintainer is already looking. Our own ledger of upstream reports
+# says the finding anchored to the line is the one that gets acted on.
+#
+# GitHub shows at most TEN annotations of each level per step, so the error
+# annotations go to the models that are already retired first and the ones
+# retiring inside the window after them, and the run says plainly how many it
+# could not draw. Beyond that the step summary and the log still hold
+# everything.
+ANNOTATION_CAP = 10
+
+
+def _ann_text(s):
+    """A workflow-command message: the three characters that would end it early."""
+    return (str(s).replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A"))
+
+
+def _ann_prop(s):
+    """A workflow-command property value: as above, plus the two separators."""
+    return _ann_text(s).replace(":", "%3A").replace(",", "%2C")
+
+
+def annotation_for(name, shutdown, rec, days, provider, url):
+    """The one-line finding drawn on the line that pins `name`."""
+    when = ("retired {0} days ago".format(-days) if days < 0
+            else "retires in {0} days".format(days))
+    bits = ["{0} {1}, on {2}".format(name, when, shutdown)]
+    if provider:
+        bits.append("according to {0}".format(provider))
+    replacement = (rec.get("replacement_model") or "").strip()
+    bits.append("the provider names {0} as the replacement".format(replacement)
+                if replacement else "the provider names no replacement")
+    line = "; ".join(bits) + "."
+    if url:
+        line += " " + url
+    return line
+
+
 MONTHS = {}
 for _i, _name in enumerate(["january", "february", "march", "april", "may",
                             "june", "july", "august", "september", "october",
@@ -680,12 +721,18 @@ def instruction_lines(text, name, limit=3):
     return out
 
 
-def scan_repo(root, globs, names, lines_out=None):
+def scan_repo(root, globs, names, lines_out=None, pins_out=None):
     """{model name: [file, ...]} for every name pinned somewhere under root.
 
     `lines_out`, when given, is filled with
     {model name: [(file, line number, the line), ...]} for the agent
     instruction files only, so the run can print what the file actually says.
+
+    `pins_out` is the same shape for EVERY matched file, instruction file or
+    not. It feeds the GitHub annotations, which need a file and a line number
+    to put a finding on the line a developer is reading rather than in a log
+    nobody opens; the printed report keeps using `lines_out`, because for a
+    code file the line adds nothing the file name has not already said.
     """
     matcher = pin_matcher(names)
     hits = {}
@@ -712,6 +759,10 @@ def scan_repo(root, globs, names, lines_out=None):
                 for name in found:
                     for n, line in instruction_lines(text, name):
                         lines_out.setdefault(name, []).append((rel, n, line))
+            if pins_out is not None and found:
+                for name in found:
+                    for n, line in instruction_lines(text, name, limit=1):
+                        pins_out.setdefault(name, []).append((rel, n, line))
     return hits
 
 
@@ -787,13 +838,15 @@ def main(argv=None):
                   stale.isoformat(), data.get("last_verified") or "?"))
 
     said_in = {}
+    pin_lines = {}
     if args.models.strip():
         wanted = [m.strip() for m in re.split(r"[,\n]", args.models) if m.strip()]
         hits = dict((m, ["(--models input)"]) for m in wanted)
     else:
         globs = ([g.strip() for g in args.glob.split(",") if g.strip()]
                  or DEFAULT_GLOBS)
-        hits = scan_repo(args.path, globs, set(idx), lines_out=said_in)
+        hits = scan_repo(args.path, globs, set(idx), lines_out=said_in,
+                         pins_out=pin_lines)
         print("scanned {0} for {1} known model IDs".format(args.path, len(idx)))
 
     if not hits:
@@ -1037,6 +1090,41 @@ def main(argv=None):
                                   if past_use_by else "")))
         except OSError:
             pass
+
+    # ONE ANNOTATION PER PINNED MODEL, ON THE LINE THAT PINS IT. Drawn on the
+    # pull request's own diff and in the file view, which is where the
+    # maintainer is; the log above and the step summary keep the whole picture.
+    drawn = 0
+    capped = 0
+    unplaced = 0
+    for name, (d, rec), _dated, _files in list(retired) + list(soon):
+        where = sorted(set(pin_lines.get(name, [])))
+        if not where:
+            # No file to draw on: either the run was given --models rather than
+            # a repository to scan, or the match was in a file whose line the
+            # reader could not place. Counted apart from the cap, because
+            # "GitHub only shows ten" would be the wrong reason to give.
+            unplaced += 1
+            continue
+        rel, lineno, _text = where[0]
+        if drawn >= ANNOTATION_CAP:
+            capped += 1
+            continue
+        print("::error file={0},line={1},title={2}::{3}".format(
+            _ann_prop(rel), lineno,
+            _ann_prop("Pinned model " + name +
+                      (" is retired" if (d - today).days < 0 else " retires soon")),
+            _ann_text(annotation_for(name, rec.get("shutdown_date") or d.isoformat(),
+                                     rec, (d - today).days, provider_label(rec),
+                                     model_home(name)))))
+        drawn += 1
+    if capped:
+        print("::notice::{0} more pinned model(s) are retired or retiring and are "
+              "not drawn on a line: GitHub shows at most {1} error annotations a "
+              "step. They are all in the report above.".format(capped, ANNOTATION_CAP))
+    if unplaced and not args.models.strip():
+        print("::notice::{0} pinned model(s) could not be put on a line in any "
+              "file, so they are in the report above only.".format(unplaced))
 
     if retired or soon:
         print("\n::error::{0} pinned model(s) retired or retiring within {1} days"

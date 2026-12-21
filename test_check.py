@@ -1020,6 +1020,92 @@ class TestFoldedRecord(unittest.TestCase):
 # ---------------------------------------------------------------------------
 
 
+class TestAnnotationsOnTheLine(unittest.TestCase):
+    """The finding is drawn on the line that pins the model, not only in the log.
+
+    A GitHub annotation with `file=` and `line=` appears in the pull request's
+    own diff and in the file view; the plain `::error::` at the end appears in
+    the step's log, which is read only once somebody already suspects
+    something. Our own record of upstream reports says the finding on the
+    changed line is the form that gets acted on, so these assert the line
+    number is the real one and that the message survives GitHub's escaping.
+    """
+
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+        self.data = os.path.join(self.dir, "data.json")
+        with open(self.data, "w") as fh:
+            json.dump({"records": RECORDS, "last_verified": "2026-09-01",
+                       "url": "https://example.invalid/"}, fh)
+        self.repo = os.path.join(self.dir, "repo")
+        os.makedirs(self.repo)
+
+    def tearDown(self):
+        shutil.rmtree(self.dir, ignore_errors=True)
+
+    def capture(self, *extra):
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            rc = check.main(["--data-url", "file://" + self.data, "--today", TODAY,
+                             "--check-url", "off"] + list(extra))
+        return rc, buf.getvalue()
+
+    def write(self, rel, text):
+        path = os.path.join(self.repo, rel)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w") as fh:
+            fh.write(text)
+
+    def annotations(self, out):
+        return [l for l in out.splitlines() if l.startswith("::error file=")]
+
+    def test_the_annotation_names_the_file_and_the_line(self):
+        self.write("app.py", '# a comment\n# another\nMODEL = "gpt-4o"\n')
+        rc, out = self.capture("--path", self.repo, "--days", "60")
+        self.assertEqual(rc, 1)
+        anns = self.annotations(out)
+        self.assertEqual(len(anns), 1, out)
+        self.assertIn("file=app.py,line=3,", anns[0])
+        self.assertIn("gpt-4o", anns[0])
+
+    def test_a_code_file_gets_one_too_not_just_an_instruction_file(self):
+        # `lines_out` is filled for instruction files only, which is why the
+        # annotations read `pins_out` instead; before that, a pin in app.py
+        # had no line to be drawn on.
+        self.write(os.path.join("src", "llm.py"), 'm = "gpt-4o"\n')
+        rc, out = self.capture("--path", self.repo, "--days", "60")
+        self.assertEqual(rc, 1)
+        anns = self.annotations(out)
+        self.assertEqual(len(anns), 1, out)
+        self.assertIn("line=1,", anns[0])
+
+    def test_no_annotation_when_nothing_is_retiring(self):
+        self.write("app.py", 'MODEL = "gpt-4o"\n')
+        rc, out = self.capture("--path", self.repo, "--days", "10")
+        self.assertEqual(rc, 0)
+        self.assertEqual(self.annotations(out), [])
+
+    def test_models_input_draws_nothing_and_says_nothing_about_a_cap(self):
+        # No repository was scanned, so there is no line to draw on and the
+        # "GitHub only shows ten" notice would be the wrong reason to give.
+        rc, out = self.capture("--models", "gpt-4o", "--days", "60")
+        self.assertEqual(rc, 1)
+        self.assertEqual(self.annotations(out), [])
+        self.assertNotIn("::notice::", out)
+
+    def test_the_message_is_escaped_for_a_workflow_command(self):
+        line = check.annotation_for(
+            "a-model", "2026-10-01", {"replacement_model": "b-model"}, 23,
+            "Microsoft Azure / Foundry", "https://referencesource.org/x/")
+        self.assertNotIn("\n", line)
+        self.assertIn("b-model", line)
+        self.assertEqual(check._ann_prop("a:b,c"), "a%3Ab%2Cc")
+        self.assertEqual(check._ann_text("100%"), "100%25")
+
+    def test_the_cap_is_declared_rather_than_silently_applied(self):
+        self.assertEqual(check.ANNOTATION_CAP, 10)
+
+
 class TestAgentInstructionFiles(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.mkdtemp()

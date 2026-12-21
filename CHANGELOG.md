@@ -1,5 +1,25 @@
 # Changes
 
+## 1.4.0 (2026-12-21)
+
+- **Every pinned model that is retired or retiring is now drawn on the line
+  that pins it.** The run prints one GitHub error annotation per model with
+  `file=` and `line=`, so the finding appears in the pull request's own diff
+  and in the file view rather than only in the step's log, which is read once
+  somebody already suspects something. The message names the date, the
+  provider whose schedule it is, the replacement the provider names (or that
+  it names none) and the address that answers for that id today.
+- Line numbers are now collected for **every** scanned file, not just the
+  agent instruction files. Up to 1.3.0 a pin in `src/llm.py` had no line to be
+  drawn on; the printed report is unchanged and still prints the line text for
+  instruction files only, where the id can be an example rather than a pin.
+- GitHub shows at most ten annotations of one level per step, so the error
+  annotations go to the already-retired models first and the ones retiring
+  inside the window after them, and the run says in a notice how many it could
+  not draw. Nothing is dropped from the report or the step summary.
+- A run given `--models` rather than a repository to scan draws nothing and
+  says nothing about the cap: there is no file to put a finding on.
+
 ## 1.3.0 (2026-12-17)
 
 - **It now reads the files an AI agent is told to follow.** `SKILL.md`,

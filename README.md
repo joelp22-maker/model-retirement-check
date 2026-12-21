@@ -19,6 +19,14 @@ each one up, and exits non-zero if anything is inside the window. Every row it
 prints carries the provider's own page and the sentence on it that states the
 date, so a red build can be checked by clicking once.
 
+**The finding is drawn on the line that pins the model**, as a GitHub
+annotation, so it appears in the pull request's diff and in the file view and
+not only in the step's log. Each one names the date, the provider whose
+schedule it is and the replacement that provider names. GitHub shows ten
+annotations of one level per step, so the already-retired models come first
+and the run says how many it could not draw; the log and the step summary
+still hold every row.
+
 Source and configuration files, **and the files an AI agent is told to
 follow**: `SKILL.md`, `AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, Cursor `.mdc`
 rules, `.cursorrules`, `copilot-instructions.md`, including the ones inside
@@ -39,7 +47,7 @@ read from. A ready-made skill wrapping that call is in
 [skill/model-retirement-check/](skill/model-retirement-check/SKILL.md) — drop
 it into `.claude/skills/` or `.agents/skills/`.
 
-`@v1` follows releases of version 1. Pin `@v1.3.0` if you would rather choose
+`@v1` follows releases of version 1. Pin `@v1.4.0` if you would rather choose
 when to move; [CHANGELOG.md](CHANGELOG.md) says what each release changed.
 
 A red build tells you when you next push. To be told when a date is published,
